@@ -1,10 +1,6 @@
 # TurboWarp Plus Editor Auth
 
-## ペア作業の複数アカウント
-
-`createGitAccountConnections` は、Desktop の `DesktopGitAccounts` または設定済みのCloudflare認証から、アカウントごとに独立した接続を作ります。追加・切断はその接続だけに適用します。`bind(id)` で操作に使う接続を固定し、後の画面上の選択が実行中の操作を別アカウントへ向けないようにします。ペア用Cloudflare認証ではGitHubのアカウント選択を要求し、既存の単独接続の動作は維持します。資格情報をタイムラインへ渡しません。[Editor #883](https://github.com/kubohiroya/turbowarp-plus-editor/issues/883)
-
-[English](README.md)
+[English](README.md) | 日本語
 
 TurboWarp Plus Editor が Git プロキシに接続するための TypeScript 契約です。ホストが `GitAuthProvider` を実装し、方式、信頼済みのプロキシのオリジン、認証と切断の操作を提供します。`getState()` は画面表示用の情報を返し、`getSession()` は短命のプロキシ専用 Bearer と Unix ミリ秒単位の有効期限を返します。セッションがなければ `null` を返します。
 
@@ -19,6 +15,10 @@ Desktop のサインインは GitHub App の device flow だけではありま�
 `createCloudflareGitAuth` は `repositoryId` も受け取ります。セッションを GitHub のリポジトリ ID に結び付け（作ったばかりのリポジトリへの最初の push では必須）、別の ID のセッションは拒否します。`getSignOutState()` は直近の切断の結果を返します。`session` は `pending` か `revoked`、`github` は `unconfirmed`・`pending`・`token-revoked`・`authorization-revoked` のいずれかです。エラーは `CloudflareGitAuthError` で、`code` は `INVALID_CONFIGURATION`・`INVALID_RESPONSE`・`REQUEST_FAILED`・`FORBIDDEN`・`RATE_LIMITED`・`REVOCATION_PENDING`（BFF は切断を受け付けたが GitHub 側の失効が保留中）のいずれかです。
 
 Node.js 26 で `npm ci` と `npm run build` を実行すると、Vite のライブラリエントリと TypeScript の型宣言が生成されます。 [接続契約と作業範囲](https://github.com/kubohiroya/turbowarp-plus-editor/issues/315)
+
+## ペア作業の複数アカウント
+
+`createGitAccountConnections` は、Desktop の `DesktopGitAccounts` または設定済みのCloudflare認証から、アカウントごとに独立した接続を作ります。追加・切断はその接続だけに適用します。`bind(id)` で操作に使う接続を固定し、後の画面上の選択が実行中の操作を別アカウントへ向けないようにします。ペア用Cloudflare認証ではGitHubのアカウント選択を要求し、既存の単独接続の動作は維持します。資格情報をタイムラインへ渡しません。[Editor #883](https://github.com/kubohiroya/turbowarp-plus-editor/issues/883)
 
 ## 新しいリポジトリの作成契約
 
@@ -44,6 +44,10 @@ CloudflareのBFFはOAuth完了時と更新時に `GET /user` のIDを確認し�
 
 従来BFFの `204` または `401` はプロキシセッションの利用停止だけを確認し、GitHub側の失効は `unconfirmed` とします。将来の対応BFFが `202` を返す場合はプロキシ停止済み・GitHub失効待ちとして保持し、`204` と `X-GitHub-Revocation: token` または `authorization` を返した場合だけ該当範囲の確認済み状態にします。BFF側はこのヘッダーをブラウザーへ公開し、確認した範囲だけを返す必要があります。現行Desktopと従来BFFのGitHub側失効は本人が公式の認可画面で確認する方式です。ブラウザーのGitHubセッション終了を自動実行・確認したものとは扱いません。
 
+## 共通アカウント画面の接続
+
+`createGitAccountConnections` に既存の `createGitConnectionSettings` を `primary` として渡せます。GitHub Appの独立スロットと、既存DesktopのPAT・Git credential helper・保存済み接続の復元を同じ一覧とサインアウト経路で扱います。primaryの同時接続開始は拒否し、終了前に新しい操作が旧接続を置き換えないようにします。新しいUIとGit操作は、このプールを共有します。
+
 ## 公開
 
 npm への公開は `.github/workflows/release.yml` が行う。`package.json` の版と同じ `v<版>` のタグを
@@ -51,7 +55,3 @@ npm への公開は `.github/workflows/release.yml` が行う。`package.json` �
 添付してから npm に公開し、`latest` と `next` をその版に向ける。認証はトークンではなく npm の
 Trusted Publisher（OIDC）で、provenance を付けて公開する。npm 側の設定にはこのワークフローの
 ファイル名をそのまま登録するため、改名するときは npm の設定も合わせる。
-
-### 共通アカウント画面の接続
-
-`createGitAccountConnections` に既存の `createGitConnectionSettings` を `primary` として渡せます。GitHub Appの独立スロットと、既存DesktopのPAT・Git credential helper・保存済み接続の復元を同じ一覧とサインアウト経路で扱います。primaryの同時接続開始は拒否し、終了前に新しい操作が旧接続を置き換えないようにします。新しいUIとGit操作は、このプールを共有します。
