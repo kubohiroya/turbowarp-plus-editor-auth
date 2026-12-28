@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createGitAccountConnections} from '../dist/index.js';
+import {createGitAccountConnections, createGitConnectionSettings} from '../dist/index.js';
 test('two account slots keep independent connections; a bound executor keeps its account',async()=>{
     let seq=0;const sessions=new Map(),disconnected=[];
     const desktop={async create(){const id=String(++seq);sessions.set(id,{connection:{mode:'desktop',proxyOrigin:`http://127.0.0.1:${4000+seq}`},
@@ -177,5 +177,31 @@ test('moves every account connection for a renamed repository without a new logi
     assert.equal(await accounts.bind(a.id)(remote, true), null);
     assert.equal((await accounts.bind(a.id)(renamed, true)).account.login, 'user1');
     assert.deepEqual(authorized, [remote]);
+    await accounts.dispose();
+});
+
+test('a single-session Desktop can retry the device code after the first attempt failed', async () => {
+    const remote = 'https://github.com/owner/repo.git';
+    const session = {connection: {mode: 'desktop', proxyOrigin: 'http://127.0.0.1:4100'}, account: {id: 1, login: 'alice'},
+        bearer: 'a'.repeat(43), expiresAt: Date.now() + 60000};
+    let attempts = 0;
+    const primary = createGitConnectionSettings({desktop: {
+        async begin() {
+            if (++attempts === 1) throw new Error('GIT_UNAVAILABLE');
+            return {userCode: 'ABCD-EFGH', verificationUri: 'https://github.com/login/device', expiresAt: Date.now() + 60000};
+        },
+        async finish() {},
+        async authorizeRepository() {return session;},
+        async getSession() {return session;},
+        async disconnect() {}
+    }});
+    const accounts = createGitAccountConnections({primary});
+    await assert.rejects(accounts.begin(remote, 'desktop', true));
+    const retry = await accounts.begin(remote, 'desktop', true);
+    assert.equal(retry.state.status, 'connecting');
+    assert.equal(retry.authorization.userCode, 'ABCD-EFGH');
+    // The receipt of the failed attempt would make the host treat the new one as signed out.
+    assert.equal(retry.signOut, undefined);
+    assert.equal((await accounts.refresh(retry.id)).state.status, 'connected');
     await accounts.dispose();
 });

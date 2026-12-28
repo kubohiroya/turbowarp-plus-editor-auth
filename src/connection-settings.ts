@@ -138,7 +138,8 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             const mode = view.mode;
             const active = ++revision;
             remote = target;
-            view = {...view, write, review, state: {status: 'connecting'}};
+            // A new attempt starts without the previous connection's sign-out receipt.
+            view = {...view, write, review, state: {status: 'connecting'}, signOut: undefined};
             try {
                 if (mode === 'cloudflare' && cloudflare) {
                     provider = createCloudflareGitAuth({...cloudflare, remote: target, write, review,
@@ -188,7 +189,7 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             const active = ++revision;
             remote = target;
             desktopStarted = true;
-            view = {...view, write, review, state: {status: 'connecting'}};
+            view = {...view, write, review, state: {status: 'connecting'}, signOut: undefined};
             try {
                 const restored = await desktop.restore();
                 if (revision !== active) return;
