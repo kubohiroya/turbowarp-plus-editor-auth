@@ -22,6 +22,19 @@ export const signOutStorageKey = 'tw-plus-pair-signouts-v1';
 export function browserSignOutStorage(): SignOutStorage | undefined {
     try {return typeof document === 'object' ? globalThis.localStorage : undefined;} catch {return undefined;}
 }
+/**
+ * One receipt per account, the latest. A receipt without an account is of a sign-in that never finished.
+ * Those of a connection that is still being stopped are all kept: the user may have to retry them.
+ */
+export function latestSignOutReceipts(receipts: GitSignOutReceipt[], unfinished: (id: string) => boolean): GitSignOutReceipt[] {
+    const latest = new Map<number, GitSignOutReceipt>();
+    for (const receipt of receipts) {
+        const accountId = receipt.account?.id;
+        if (accountId !== undefined && receipt.at >= (latest.get(accountId)?.at ?? 0)) latest.set(accountId, receipt);
+    }
+    return receipts.filter(receipt => unfinished(receipt.id) ||
+        receipt.account?.id !== undefined && latest.get(receipt.account.id) === receipt);
+}
 export function loadSignOutReceipts(storage?: SignOutStorage): GitSignOutReceipt[] {
     try {
         const raw: unknown = JSON.parse(storage?.getItem(signOutStorageKey) ?? '[]');
