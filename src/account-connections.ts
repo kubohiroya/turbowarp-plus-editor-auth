@@ -3,7 +3,7 @@ import {createGitConnectionSettings, type DesktopGitPreload, type DesktopGitAuth
 import type {CloudflareGitAuthOptions} from './cloudflare.js';
 import type {GitConnectionMode, GitProxySession} from './index.js';
 import {isGitHubUserId, publicGitHubAccount} from './identity.js';
-import {browserSignOutStorage, loadSignOutReceipts, signOutStorageKey,
+import {browserSignOutStorage, latestSignOutReceipts, loadSignOutReceipts, signOutStorageKey,
     type GitSignOutReceipt, type SignOutStorage} from './signout.js';
 
 /** Each slot is a separate privileged auth service, not a switch of one service's credentials. */
@@ -28,15 +28,22 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
     const listeners = new Set<() => void>();
     let closed = false, primaryPending = false;
     let receiptsRecorded = !!signOutStorage;
+    const retryable = (id: string) => slots.has(id) && !stopping.has(id);
+    /** `receipts` keeps every stopped ID so that it cannot be used again. Only these are shown and stored. */
+    const currentReceipts = () => latestSignOutReceipts([...receipts.values()], id => slots.has(id));
+    const isConnected = (accountId?: number) => accountId !== undefined && [...slots].some(([id, settings]) => {
+        const {state} = settings.getView();
+        return !receipts.has(id) && state.status === 'connected' && state.account.id === accountId;
+    });
     const notify = () => {
-        const safe = [...receipts.values()].slice(-100).map(({retryable: _, ...receipt}) => receipt);
+        const safe = currentReceipts().slice(-100).map(({retryable: _, ...receipt}) => receipt);
         try {signOutStorage?.setItem(signOutStorageKey, JSON.stringify(safe)); receiptsRecorded = !!signOutStorage;}
         catch {receiptsRecorded = false;}
         for (const listener of listeners) {try {listener();} catch { /* A view cannot prevent credential disposal. */ }}
     };
     const reportView = (receipt: GitSignOutReceipt) => ({id: receipt.id, mode: receipt.mode,
         state: {status: 'disconnected' as const}, signOut: {...receipt, recorded: receiptsRecorded,
-            retryable: slots.has(receipt.id) && !stopping.has(receipt.id)}});
+            retryable: retryable(receipt.id)}});
     function disconnect(id: string): Promise<void> {
         const pending = stopping.get(id);
         if (pending) return pending;
@@ -126,7 +133,7 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
             return view.state.status === 'connected' && !isGitHubUserId(view.state.account.id) ?
                 {id, ...view, state: {status: 'reauth-required' as const}} : {id, ...view};
         }),
-            ...[...receipts.values()].map(reportView)],
+            ...currentReceipts().filter(({id, account}) => slots.has(id) || !isConnected(account?.id)).map(reportView)],
         subscribe(listener: () => void) {listeners.add(listener); return () => {listeners.delete(listener);};},
         /** Capture the selected slot once. Subsequent UI changes cannot redirect an in-flight request. */
         bind(id: string) {

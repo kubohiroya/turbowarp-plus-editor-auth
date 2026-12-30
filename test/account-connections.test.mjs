@@ -205,3 +205,53 @@ test('a single-session Desktop can retry the device code after the first attempt
     assert.equal((await accounts.refresh(retry.id)).state.status, 'connected');
     await accounts.dispose();
 });
+
+test('only the latest sign-out of each account is listed and stored, and none while it is connected', async () => {
+    const key = 'tw-plus-pair-signouts-v1', remote = 'https://github.com/owner/repo.git';
+    const record = (id, at, account) => ({id, mode: 'cloudflare', at, local: 'stopped', session: 'pending', github: 'unconfirmed', account});
+    const alice = {id: 1, login: 'alice'}, bob = {id: 2, login: 'bob'};
+    const data = new Map([[key, JSON.stringify([record('unfinished', 1), record('a1', 2, alice), record('b1', 3, bob),
+        record('a2', 4, alice)])]]);
+    const storage = {getItem: name => data.get(name) ?? null, setItem: (name, value) => data.set(name, value)};
+    let sequence = 0, offline = false;
+    const sessions = new Map();
+    const desktop = {
+        async create() {return `slot${++sequence}`;},
+        async begin() {return {userCode: 'ABCD-EFGH', verificationUri: 'https://github.com/login/device', expiresAt: Date.now() + 60000};},
+        async finish() {},
+        async authorizeRepository(id) {
+            sessions.set(id, {connection: {mode: 'desktop', proxyOrigin: 'http://127.0.0.1:4100'}, account: alice,
+                bearer: 'a'.repeat(43), expiresAt: Date.now() + 60000});
+            return sessions.get(id);
+        },
+        async getSession(id) {return sessions.get(id);},
+        async disconnect(id) {if (offline) throw new Error('offline'); sessions.delete(id);}
+    };
+    const accounts = createGitAccountConnections({desktop, signOutStorage: storage});
+    const listed = () => accounts.list().map(({id, state}) => [id, state.status]);
+    const stored = () => JSON.parse(data.get(key)).map(({id}) => id);
+    assert.deepEqual(listed(), [['b1', 'disconnected'], ['a2', 'disconnected']]);
+
+    // While the account is connected its old result is not listed, but it stays stored for the next start.
+    const first = await accounts.begin(remote, 'desktop', true);
+    await accounts.refresh(first.id);
+    assert.deepEqual(listed(), [[first.id, 'connected'], ['b1', 'disconnected']]);
+    assert.deepEqual(stored(), ['b1', 'a2']);
+
+    // A sign-out that still needs a retry is listed; once it is done it replaces the older result.
+    offline = true;
+    await assert.rejects(accounts.disconnect(first.id));
+    assert.equal(accounts.list().find(({id}) => id === first.id).signOut.retryable, true);
+    offline = false;
+    await accounts.disconnect(first.id);
+    assert.deepEqual(listed(), [['b1', 'disconnected'], [first.id, 'disconnected']]);
+    assert.deepEqual(stored(), ['b1', first.id]);
+    assert.throws(() => accounts.bind(first.id), /SESSION_REQUIRED/);
+
+    // A sign-in given up before it finished leaves nothing behind.
+    const second = await accounts.begin(remote, 'desktop', true);
+    await accounts.disconnect(second.id);
+    assert.deepEqual(listed(), [['b1', 'disconnected'], [first.id, 'disconnected']]);
+    assert.throws(() => accounts.bind(second.id), /SESSION_REQUIRED/);
+    await accounts.dispose();
+});
