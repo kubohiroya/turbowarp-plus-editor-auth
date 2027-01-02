@@ -277,3 +277,20 @@ test('signing in again adds the grant to write Issues, and asking for less keeps
     assert.equal((await accounts.bind(id)(remote,true,false,true)).account.login,'alice');
     await accounts.dispose();
 });
+
+test('named access keeps all three permissions independent for sign-in and restore', async () => {
+    const pool = createGitAccountConnections({});
+    const remote = 'https://github.com/owner/repo.git';
+    const auth = {method: 'git-credential-helper', login: 'user'};
+    const received = [];
+    pool.begin = async (...args) => {received.push(args); return 'accepted';};
+    assert.equal(await pool.beginWithAccess(remote), 'accepted');
+    assert.deepEqual(received.pop(), [remote, undefined, false, false, undefined, false, false]);
+    for (let mask = 0; mask < 8; mask++) {
+        const write = !!(mask & 1), review = !!(mask & 2), issues = !!(mask & 4);
+        await pool.beginWithAccess(remote, {mode: 'desktop', auth, write, review, issues});
+        assert.deepEqual(received.pop(), [remote, 'desktop', write, review, auth, false, issues]);
+        await pool.beginWithAccess(remote, {restore: true, write, review, issues});
+        assert.deepEqual(received.pop(), [remote, 'desktop', write, review, {method: 'github-app'}, true, issues]);
+    }
+});

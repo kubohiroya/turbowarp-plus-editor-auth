@@ -1,6 +1,6 @@
 export type GitConnectionMode = 'desktop' | 'cloudflare';
 export {createGitAccountConnections} from './account-connections.js';
-export type {DesktopGitAccounts} from './account-connections.js';
+export type {DesktopGitAccounts, GitAccess, GitAccountRequest} from './account-connections.js';
 export type {GitSignOutState, GitSignOutReceipt, SignOutStorage} from './signout.js';
 
 export interface GitProxyConnection {
