@@ -80,19 +80,29 @@ export const validRepositoryName = (name: unknown): name is string => typeof nam
 const validVisibility = (value: unknown): value is RepositoryVisibility => value === 'private' || value === 'public';
 export const sameName = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
+const validDescription = (value: unknown): value is string => typeof value === 'string' &&
+    value.length <= 350 && !/[\u0000-\u001f]/u.test(value);
+function readTopics(value: unknown): readonly string[] | null {
+    if (!Array.isArray(value) || value.length > 20 || [...value].some(topic => typeof topic !== 'string' || !topicPattern.test(topic))) {
+        return null;
+    }
+    return [...new Set<string>(value)];
+}
+
+/** Pure checks on request fields. The host still checks the grant and authorizes each operation. */
+export const repositoryCreationRules = Object.freeze({
+    owner: validLogin,
+    name: validRepositoryName,
+    description: validDescription,
+    topics: readTopics
+});
+
 function normalizeCreationDraft(value: unknown): RepositoryCreationDraft {
     if (!isRecord(value) || !validLogin(value.owner) || !validRepositoryName(value.name) || !validVisibility(value.visibility) ||
-        typeof value.description !== 'string' || value.description.length > 350 || /[\u0000-\u001f]/u.test(value.description)) {
+        !validDescription(value.description)) {
         throw new RepositoryCreationError('invalidRequest');
     }
     return {owner: value.owner, name: value.name, description: value.description, visibility: value.visibility};
-}
-
-function normalizeRepositoryTopics(value: unknown): readonly string[] {
-    if (!Array.isArray(value) || value.length > 20 || [...value].some(topic => typeof topic !== 'string' || !topicPattern.test(topic))) {
-        throw new RepositoryCreationError('invalidRequest');
-    }
-    return [...new Set<string>(value)];
 }
 
 export function assertOperationId(operationId: unknown): asserts operationId is string {
@@ -107,8 +117,9 @@ export function normalizeCreationIntent(value: RepositoryCreationIntent): Reposi
     if (typeof value.seedDigest !== 'string' || !seedDigestPattern.test(value.seedDigest)) {
         throw new RepositoryCreationError('invalidRequest');
     }
-    return {...draft, operationId: value.operationId, seedDigest: value.seedDigest,
-        topics: Object.freeze(normalizeRepositoryTopics(value.topics))};
+    const topics = readTopics(value.topics);
+    if (!topics) throw new RepositoryCreationError('invalidRequest');
+    return {...draft, operationId: value.operationId, seedDigest: value.seedDigest, topics: Object.freeze(topics)};
 }
 
 function validConnection({mode, proxyOrigin}: GitProxyConnection) {

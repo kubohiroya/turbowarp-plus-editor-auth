@@ -43,7 +43,7 @@ export {createCloudflareGitAuth, CloudflareGitAuthError} from './cloudflare.js';
 export type {CloudflareGitAuthOptions} from './cloudflare.js';
 export {createGitConnectionSettings} from './connection-settings.js';
 export type {DesktopGitPreload, DesktopGitAuthMethod, DesktopGitAuthOptions} from './connection-settings.js';
-export {createRepositoryCreationClient, RepositoryCreationError} from './repository-creation.js';
+export {createRepositoryCreationClient, RepositoryCreationError, repositoryCreationRules} from './repository-creation.js';
 export {createCloudflareRepositoryCreationAuthorization} from './cloudflare-creation.js';
 export type {CreatedRepository, CreationGrant, CreationOwner, CreationSession, RepositoryCreationClientOptions,
     RepositoryCreationDraft, RepositoryCreationErrorCode, RepositoryCreationInspection, RepositoryCreationIntent, RepositoryVisibility}
