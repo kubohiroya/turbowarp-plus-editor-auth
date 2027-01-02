@@ -13,6 +13,8 @@ export interface CloudflareGitAuthOptions {
     readonly write: boolean;
     /** Requests the separate grant to submit pull request reviews. Omitted means no review grant. */
     readonly review?: boolean;
+    /** Requests the separate grant to write Issues and Issue comments. Omitted means no such grant. */
+    readonly issues?: boolean;
     readonly openAuthorization: (url: string) => void;
     readonly fetch?: typeof fetch;
 }
@@ -41,9 +43,10 @@ async function responseJson(response: Response) {
 }
 
 export function createCloudflareGitAuth(options: CloudflareGitAuthOptions): GitAuthProvider {
-    const {bffOrigin, proxyOrigin, remote, repositoryId, write, review = false, openAuthorization, fetch: send = fetch} = options;
+    const {bffOrigin, proxyOrigin, remote, repositoryId, write, review = false, issues = false, openAuthorization, fetch: send = fetch} = options;
     if (!isHttpsOrigin(bffOrigin) || !isHttpsOrigin(proxyOrigin) || !isGitHubRemote(remote) ||
-        typeof review !== 'boolean' || repositoryId !== undefined && (!Number.isSafeInteger(repositoryId) || repositoryId < 1)) {
+        typeof review !== 'boolean' || typeof issues !== 'boolean' ||
+        repositoryId !== undefined && (!Number.isSafeInteger(repositoryId) || repositoryId < 1)) {
         throw new CloudflareGitAuthError('INVALID_CONFIGURATION');
     }
 
@@ -136,7 +139,7 @@ export function createCloudflareGitAuth(options: CloudflareGitAuthOptions): GitA
                 const response = await request('/start', {
                     method: 'POST', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({remote, write, ...(review && {review}), ...(repositoryId !== undefined && {repositoryId})})
+                    body: JSON.stringify({remote, write, ...(review && {review}), ...(issues && {issues}), ...(repositoryId !== undefined && {repositoryId})})
                 });
                 if (response.status !== 200) throw new CloudflareGitAuthError('REQUEST_FAILED');
                 const value = await responseJson(response) as {ticket?: unknown; authorizationUrl?: unknown};

@@ -255,3 +255,25 @@ test('only the latest sign-out of each account is listed and stored, and none wh
     assert.throws(() => accounts.bind(second.id), /SESSION_REQUIRED/);
     await accounts.dispose();
 });
+
+test('signing in again adds the grant to write Issues, and asking for less keeps what there is',async()=>{
+    let counter=0;const sessions=new Map(),asked=[];
+    const desktop={async create(){const id=String(++counter);sessions.set(id,{connection:{mode:'desktop',proxyOrigin:`http://127.0.0.1:${4600+counter}`},
+        account:{id:1,login:'alice'},bearer:id.repeat(43),expiresAt:Date.now()+60000});return id;},
+        async begin(){return {userCode:'ABCD-EFGH',verificationUri:'https://github.com/login/device',expiresAt:Date.now()+60000};},
+        async finish(){},async authorizeRepository(id,...args){asked.push(args);return sessions.get(id);},async getSession(id){return sessions.get(id);},
+        async disconnect(id){sessions.delete(id);}};
+    const accounts=createGitAccountConnections({desktop}),remote='https://github.com/owner/repo.git';
+    const signIn=async(write,issues)=>{
+        const {id}=await accounts.begin(remote,'desktop',write,false,undefined,false,issues);
+        const view=await accounts.refresh(id);assert.equal(accounts.list().length,1);return [!!view.write,!!view.issues];
+    };
+    assert.deepEqual(await signIn(true,false),[true,false]);
+    assert.deepEqual(await signIn(true,true),[true,true]);
+    assert.deepEqual(asked.at(-1),[remote,true,false,true]);
+    assert.deepEqual(await signIn(true,false),[true,true]);
+    assert.deepEqual(await signIn(false,false),[true,true]);
+    const [{id}]=accounts.list();
+    assert.equal((await accounts.bind(id)(remote,true,false,true)).account.login,'alice');
+    await accounts.dispose();
+});

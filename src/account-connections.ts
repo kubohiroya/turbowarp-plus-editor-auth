@@ -11,7 +11,7 @@ export interface DesktopGitAccounts {
     create(): Promise<string>;
     begin(slot: string): ReturnType<DesktopGitPreload['begin']>;
     finish(slot: string): Promise<unknown>;
-    authorizeRepository(slot: string, remote: string, write?: boolean, review?: boolean): Promise<GitProxySession | null>;
+    authorizeRepository(slot: string, remote: string, write?: boolean, review?: boolean, issues?: boolean): Promise<GitProxySession | null>;
     getSession(slot: string): Promise<GitProxySession | null>;
     disconnect(slot: string): Promise<void>;
 }
@@ -68,12 +68,12 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
     return {
         modes,
         canRestoreDesktop: !!primary?.canRestoreDesktop,
-        async restoreDesktop(remote: string, write = false, review = false) {
-            return this.begin(remote, 'desktop', write, review, {method: 'github-app'}, true);
+        async restoreDesktop(remote: string, write = false, review = false, issues = false) {
+            return this.begin(remote, 'desktop', write, review, {method: 'github-app'}, true, issues);
         },
         getDesktopAuthMethods: (remote?: string) => primary?.getDesktopAuthMethods(remote) ?? Promise.resolve(desktop ? ['github-app' as const] : []),
         async begin(remote: string, mode: GitConnectionMode = modes[0], write = false, review = false,
-            auth: DesktopGitAuthOptions = {method: 'github-app'}, restore = false) {
+            auth: DesktopGitAuthOptions = {method: 'github-app'}, restore = false, issues = false) {
             if (closed || !modes.includes(mode) || slots.size >= 16) throw new Error('GIT_UNAVAILABLE');
             const usePrimary = mode === 'desktop' && (!desktop || auth.method !== 'github-app' || restore);
             if (usePrimary && !primary) throw new Error('GIT_UNAVAILABLE');
@@ -85,7 +85,7 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
             if (closed) {if (mode === 'desktop' && !usePrimary) await desktop!.disconnect(id); throw new Error('SESSION_REQUIRED');}
             const scoped: DesktopGitPreload | undefined = mode === 'desktop' && !usePrimary ? {
                 begin: () => desktop!.begin(id), finish: () => desktop!.finish(id),
-                authorizeRepository: (target, write, review) => desktop!.authorizeRepository(id, target, write, review),
+                authorizeRepository: (target, ...grants) => desktop!.authorizeRepository(id, target, ...grants),
                 getSession: () => desktop!.getSession(id), disconnect: () => desktop!.disconnect(id)
             } : undefined;
             const settings = usePrimary ? primary! : createGitConnectionSettings({desktop: scoped,
@@ -94,8 +94,8 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
             try {
                 await settings.select(mode);
                 if (closed || receipts.has(id)) throw new Error('SESSION_REQUIRED');
-                if (restore) await settings.restoreDesktop(remote, write, review);
-                else await settings.connect(remote, write, review, auth);
+                if (restore) await settings.restoreDesktop(remote, write, review, issues);
+                else await settings.connect(remote, write, review, auth, issues);
                 if (closed || receipts.has(id)) throw new Error('SESSION_REQUIRED');
                 notify();
                 return {id, ...settings.getView()};
@@ -119,7 +119,10 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
                     (other.getView().state as {account?: {id?: number}}).account?.id === accountId);
                 if (previous) {
                     const [previousId, old] = previous;
-                    if (old.getView().write && !view.write) {
+                    // A sign-in that asks for less than there is keeps what there is; one that adds a grant replaces it.
+                    const before = old.getView();
+                    if ((before.write && !view.write || before.issues && !view.issues) &&
+                        !(view.write && !before.write || view.issues && !before.issues)) {
                         await settings.disconnect(); slots.delete(id); return {id: previousId, ...old.getView()};
                     }
                     await old.disconnect(); slots.set(previousId, settings); slots.delete(id); notify();

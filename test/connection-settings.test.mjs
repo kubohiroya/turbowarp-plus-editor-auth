@@ -108,3 +108,25 @@ test('moves a connection to the renamed remote without a new login', async () =>
     assert.equal(desktop.calls.length, 1);
     await assert.rejects(settings.renameRemote(renamed, 'https://example.test/x.git'), /INVALID_REMOTE/u);
 });
+
+test('the grant to write Issues is asked for, shown and required on its own', async () => {
+    const calls = [];
+    const session = {connection: {mode: 'desktop', proxyOrigin: 'http://127.0.0.1:45000'}, account: {login: 'octocat', id: 7},
+        bearer: 'a'.repeat(43), expiresAt: Date.now() + 60_000};
+    const settings = createGitConnectionSettings({desktop: {
+        async begin() {return {userCode: 'ABCD-EFGH', verificationUri: 'https://github.com/login/device', expiresAt: Date.now() + 60_000};},
+        async finish() {}, async authorizeRepository(...args) {calls.push(args); return session;},
+        async getSession() {return session;}, async disconnect() {}
+    }});
+    const target = 'https://github.com/owner/repo.git';
+    await settings.select('desktop');
+    for (const issues of [true, false]) {
+        await settings.connect(target, false, false, undefined, issues);
+        await new Promise(resolve => setTimeout(resolve));
+        await settings.refresh();
+        assert.equal(settings.getView().issues, issues);
+        assert.equal(await settings.getSession(target, false, false, true), issues ? session : null);
+        assert.equal(await settings.getSession(target), session);
+    }
+    assert.deepEqual(calls, [[target, false, false, true], [target, false]]);
+});

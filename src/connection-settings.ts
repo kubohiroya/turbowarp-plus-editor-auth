@@ -20,7 +20,7 @@ export interface DesktopGitPreload {
     restore?(): Promise<boolean>;
     begin(remember?: boolean): Promise<{userCode: string; verificationUri: string; expiresAt: number}>;
     finish(): Promise<unknown>;
-    authorizeRepository(remote: string, write?: boolean, review?: boolean): Promise<GitProxySession | null>;
+    authorizeRepository(remote: string, write?: boolean, review?: boolean, issues?: boolean): Promise<GitProxySession | null>;
     getSession(): Promise<GitProxySession | null>;
     disconnect(): Promise<void>;
 }
@@ -31,6 +31,8 @@ type View = {
     proxyOrigin?: string;
     write?: boolean;
     review?: boolean;
+    /** Whether the connection was made with the grant to write Issues. */
+    issues?: boolean;
     authorization?: {url: string; userCode?: string};
     signOut?: GitSignOutState;
 };
@@ -71,14 +73,17 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             (method !== 'git-credential-helper' || !!desktop.connectGitCredential));
     }
 
-    async function authorizeDesktop(target: string, write: boolean | undefined, review: boolean | undefined, active: number) {
-        const session = acceptDesktopSession(await (review
+    async function authorizeDesktop(target: string, write: boolean | undefined, review: boolean | undefined,
+        issues: boolean | undefined, active: number) {
+        const session = acceptDesktopSession(await (issues
+            ? desktop!.authorizeRepository(target, write, review, true)
+            : review
             ? desktop!.authorizeRepository(target, write, true)
             : desktop!.authorizeRepository(target, write)));
         if (active !== revision) return;
         if (!session) throw new Error('SESSION_REQUIRED');
         desktopLogin = null;
-        view = {mode: 'desktop', proxyOrigin: session.connection.proxyOrigin, write, review,
+        view = {mode: 'desktop', proxyOrigin: session.connection.proxyOrigin, write, review, issues,
             state: {status: 'connected', account: session.account, expiresAt: session.expiresAt}};
     }
 
@@ -131,7 +136,8 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             await disconnect();
             view = {mode, state: disconnected, proxyOrigin: mode === 'cloudflare' ? cloudflare?.proxyOrigin : undefined};
         },
-        async connect(target: string, write = false, review = false, auth: DesktopGitAuthOptions = {method: 'github-app'}) {
+        async connect(target: string, write = false, review = false, auth: DesktopGitAuthOptions = {method: 'github-app'},
+            issues = false) {
             if (!isGitHubRemote(target)) throw new Error('INVALID_REMOTE');
             if (!view.mode || view.state.status === 'connecting' || revoking || pendingDisconnects) throw new Error('GIT_UNAVAILABLE');
             if (provider || desktopStarted) await disconnect();
@@ -139,10 +145,10 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             const active = ++revision;
             remote = target;
             // A new attempt starts without the previous connection's sign-out receipt.
-            view = {...view, write, review, state: {status: 'connecting'}, signOut: undefined};
+            view = {...view, write, review, issues, state: {status: 'connecting'}, signOut: undefined};
             try {
                 if (mode === 'cloudflare' && cloudflare) {
-                    provider = createCloudflareGitAuth({...cloudflare, remote: target, write, review,
+                    provider = createCloudflareGitAuth({...cloudflare, remote: target, write, review, issues,
                         openAuthorization(url) {
                             if (revision === active) view = {...view, authorization: {url}};
                         }
@@ -160,7 +166,7 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
                         if (result === null) return cancelDesktopConnection();
                         if (pendingDisconnects) return;
                         if (result.status !== 'connected') throw new Error('INVALID_RESPONSE');
-                        await authorizeDesktop(target, write, review, active);
+                        await authorizeDesktop(target, write, review, issues, active);
                         return;
                     }
                     const {userCode, verificationUri, expiresAt} = await desktop.begin(false);
@@ -181,7 +187,7 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
                 throw error;
             }
         },
-        async restoreDesktop(target: string, write = false, review = false) {
+        async restoreDesktop(target: string, write = false, review = false, issues = false) {
             if (!isGitHubRemote(target)) throw new Error('INVALID_REMOTE');
             if (view.mode !== 'desktop' || !desktop?.restore || view.state.status === 'connecting' || revoking)
                 throw new Error('GIT_UNAVAILABLE');
@@ -189,7 +195,7 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             const active = ++revision;
             remote = target;
             desktopStarted = true;
-            view = {...view, write, review, state: {status: 'connecting'}, signOut: undefined};
+            view = {...view, write, review, issues, state: {status: 'connecting'}, signOut: undefined};
             try {
                 const restored = await desktop.restore();
                 if (revision !== active) return;
@@ -198,7 +204,7 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
                     throw new Error('NO_SAVED_CONNECTION');
                 }
                 if (pendingDisconnects) return;
-                await authorizeDesktop(target, write, review, active);
+                await authorizeDesktop(target, write, review, issues, active);
             } catch (error) {
                 if (active === revision) view = {...view, state: disconnected};
                 throw error;
@@ -219,7 +225,7 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
                 return;
             }
             if (desktopLogin?.done) {
-                await authorizeDesktop(desktopLogin.remote, view.write, view.review, active);
+                await authorizeDesktop(desktopLogin.remote, view.write, view.review, view.issues, active);
             } else if (view.state.status === 'connected') {
                 const session = acceptDesktopSession(await desktop.getSession());
                 if (active === revision && !session) view = {...view, state: {status: 'reauth-required'}};
@@ -238,9 +244,9 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
             if (desktopLogin && key(desktopLogin.remote) === key(from)) desktopLogin.remote = to;
             return true;
         },
-        async getSession(target?: string, write = false, review = false): Promise<GitProxySession | null> {
+        async getSession(target?: string, write = false, review = false, issues = false): Promise<GitProxySession | null> {
             if (revoking || pendingDisconnects || view.state.status !== 'connected' || (target !== undefined && target !== remote) ||
-                (write && !view.write) || (review && !view.review)) return null;
+                (write && !view.write) || (review && !view.review) || (issues && !view.issues)) return null;
             const active = revision;
             const session = provider ? await provider.getSession() : acceptDesktopSession(await desktop?.getSession() ?? null);
             return !pendingDisconnects && active === revision && session?.connection.mode === view.mode &&
@@ -260,9 +266,10 @@ export function createGitConnectionSettings({desktop, cloudflare}: {
     }
     return {...commands,
         select: (mode: GitConnectionMode) => serial(() => commands.select(mode)),
-        connect: (remote: string, write?: boolean, review?: boolean, auth?: DesktopGitAuthOptions) =>
-            serial(() => commands.connect(remote, write, review, auth)),
-        restoreDesktop: (remote: string, write?: boolean, review?: boolean) => serial(() => commands.restoreDesktop(remote, write, review)),
+        connect: (remote: string, write?: boolean, review?: boolean, auth?: DesktopGitAuthOptions, issues?: boolean) =>
+            serial(() => commands.connect(remote, write, review, auth, issues)),
+        restoreDesktop: (remote: string, write?: boolean, review?: boolean, issues?: boolean) =>
+            serial(() => commands.restoreDesktop(remote, write, review, issues)),
         refresh: () => serial(commands.refresh),
         renameRemote: (from: string, to: string) => {
             let renamed = false;
