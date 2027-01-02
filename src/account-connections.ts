@@ -6,6 +6,19 @@ import {isGitHubUserId, publicGitHubAccount} from './identity.js';
 import {browserSignOutStorage, latestSignOutReceipts, loadSignOutReceipts, signOutStorageKey,
     type GitSignOutReceipt, type SignOutStorage} from './signout.js';
 
+/** Omitted permissions always mean read-only, independent of the sign-in method. */
+export interface GitAccess {
+    readonly write?: boolean;
+    readonly review?: boolean;
+    readonly issues?: boolean;
+}
+
+export interface GitAccountRequest extends GitAccess {
+    readonly mode?: GitConnectionMode;
+    readonly auth?: DesktopGitAuthOptions;
+    readonly restore?: boolean;
+}
+
 /** Each slot is a separate privileged auth service, not a switch of one service's credentials. */
 export interface DesktopGitAccounts {
     create(): Promise<string>;
@@ -68,6 +81,11 @@ export function createGitAccountConnections({desktop, cloudflare, primary, signO
     return {
         modes,
         canRestoreDesktop: !!primary?.canRestoreDesktop,
+        beginWithAccess(remote: string, request: GitAccountRequest = {}) {
+            const {mode, auth, restore, write, review, issues} = request;
+            if (restore) return this.restoreDesktop(remote, write === true, review === true, issues === true);
+            return this.begin(remote, mode, write === true, review === true, auth, false, issues === true);
+        },
         async restoreDesktop(remote: string, write = false, review = false, issues = false) {
             return this.begin(remote, 'desktop', write, review, {method: 'github-app'}, true, issues);
         },
