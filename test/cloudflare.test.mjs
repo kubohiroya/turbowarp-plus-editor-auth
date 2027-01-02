@@ -145,3 +145,15 @@ test('requests the review grant only when asked and rejects a non-boolean value'
         bffOrigin, proxyOrigin, remote, write: false, review: 'yes', openAuthorization() {}
     }), {code: 'INVALID_CONFIGURATION'});
 });
+
+test('requests the grant to write Issues only when asked and rejects a non-boolean value', async () => {
+    const requests = [];
+    const options = {bffOrigin, proxyOrigin, remote, write: true, openAuthorization() {}};
+    const provider = createCloudflareGitAuth({...options, issues: true, fetch: async (url, init) => {
+        requests.push({url, init});
+        return Response.json({ticket, authorizationUrl});
+    }});
+    await provider.connect();
+    assert.deepEqual(JSON.parse(requests[0].init.body), {remote, write: true, issues: true});
+    assert.throws(() => createCloudflareGitAuth({...options, issues: 'yes'}), {code: 'INVALID_CONFIGURATION'});
+});
